@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/tw93/Pake/main/schema/pake.schema.json",
-  "name": "Zen",
-  "title": "Zen",
+  "name": "Zen UGREEN",
+  "title": "Zen UGREEN",
   "identifier": "com.knight.zen",
-  "icon": "./zen/zen-icon-512.png",
+  "icon": "./zen/ugreen/icon.png",
   "width": 1600,
   "height": 1000,
   "minWidth": 1024,
@@ -14,6 +14,7 @@
   "ignoreCertificateErrors": true,
   "disabledWebShortcuts": true,
   "restoreLastUrl": false,
-  "appVersion": "1.0.0",
+  "hideOnClose": false,
+  "appVersion": "1.1.0",
   "installerLanguage": "zh-CN"
 }

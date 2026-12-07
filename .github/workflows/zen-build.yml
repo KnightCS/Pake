@@ -1,37 +1,105 @@
 name: Build Zen App
 
-# Fork-only build of one private app: the "Zen" LAN control panel described by
-# zen/app.json (a declarative --config manifest). The address of that panel is
-# in the ZEN_URL repository secret, so it never enters this public repository,
-# and the manifest carries no "url" field at all.
+# Fork-only build of the two private "Zen" LAN control panels. Each app is
+# described by a declarative manifest under zen/, and the address of each panel
+# comes from a repository secret, so nothing private ever enters this public
+# repository: the manifests carry no "url" field at all.
+#
+#   zen/ugreen/app.json  ->  secret ZEN_UGREEN_URL  (UGREEN NAS)
+#   zen/unraid/app.json  ->  secret ZEN_UNRAID_URL  (Unraid box)
+#
+# Installers are uploaded as per-app, per-platform artifacts. Passing
+# `release: true` additionally attaches all four installers to a GitHub Release
+# tagged zen-v<appVersion> — deliberately not V<...>, because upstream
+# release.yml and npm-publish.yml fire on push of V* tags.
 #
 # This is not a public surface: pake-cli.yaml and single-app.yaml are untouched.
-
-env:
-  NODE_VERSION: "22"
-  PNPM_VERSION: "10.26.2"
 
 on:
   workflow_dispatch:
     inputs:
+      app:
+        description: "Which app(s) to build"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - "both"
+          - "ugreen"
+          - "unraid"
       platform:
         description: "Target machine"
         required: true
-        default: "macos-latest"
+        default: "both"
         type: choice
         options:
+          - "both"
           - "windows-latest"
           - "macos-latest"
+      release:
+        description: "Attach the installers to a GitHub Release (tag zen-v<appVersion>)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: zen-build-${{ inputs.app }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
 jobs:
+  # Turns the dispatch inputs into the build matrix. A job-level `if` cannot read
+  # `matrix` (matrix expansion happens after it), so the selection is resolved
+  # here and the build jobs only ever exist for the requested combinations.
+  plan:
+    name: Plan build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Resolve matrix
+        id: matrix
+        shell: bash
+        env:
+          APP: ${{ inputs.app }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          apps="ugreen unraid"
+          if [ "$APP" != "both" ]; then
+            apps="$APP"
+          fi
+          platforms="macos-latest windows-latest"
+          if [ "$PLATFORM" != "both" ]; then
+            platforms="$PLATFORM"
+          fi
+
+          entries=""
+          for app in $apps; do
+            for platform in $platforms; do
+              sep=""
+              if [ -n "$entries" ]; then sep=","; fi
+              entries="${entries}${sep}{\"app\":\"${app}\",\"platform\":\"${platform}\",\"config\":\"./zen/${app}/app.json\"}"
+            done
+          done
+          echo "matrix={\"include\":[${entries}]}" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Zen for ${{ inputs.platform }}
-    runs-on: ${{ inputs.platform }}
+    name: Zen ${{ matrix.app }} for ${{ matrix.platform }}
+    needs: plan
+    runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    env:
+      # Both secrets reach the job through env:, never spliced into a run: script.
+      # Only the one this entry needs is then masked and exported to the build.
+      APP: ${{ matrix.app }}
+      CONFIG: ${{ matrix.config }}
+      ZEN_UGREEN_URL: ${{ secrets.ZEN_UGREEN_URL }}
+      ZEN_UNRAID_URL: ${{ secrets.ZEN_UNRAID_URL }}
 
     steps:
       - name: Checkout repository
@@ -44,52 +112,43 @@ jobs:
         with:
           mode: build
 
-      - name: Build CLI
-        run: pnpm run cli:build
-
-      - name: Build App (macOS)
-        if: runner.os == 'macOS'
-        # A fork's first build compiles every Tauri dependency; later ones
-        # reuse the shared rust-cache entry.
-        timeout-minutes: 45
+      - name: Resolve app URL from the matching secret
         shell: bash
-        env:
-          ZEN_URL: ${{ secrets.ZEN_URL }}
         run: |
-          # An unset secret expands to an empty string, and the CLI would then
-          # read the config file and report a missing URL; name the cause here.
-          if [ -z "$ZEN_URL" ]; then
-            echo "::error::Repository secret ZEN_URL is not set. Run: gh secret set ZEN_URL"
+          case "$APP" in
+            ugreen) URL="$ZEN_UGREEN_URL" ;;
+            unraid) URL="$ZEN_UNRAID_URL" ;;
+            *)
+              echo "::error::Unknown app '$APP' in the build matrix."
+              exit 1
+              ;;
+          esac
+          if [ -z "$URL" ]; then
+            echo "::error::Repository secret ZEN_${APP^^}_URL is not set. Set it in Settings -> Secrets -> Actions."
             exit 1
           fi
+          echo "::add-mask::$URL"
+          echo "ZEN_URL=$URL" >> "$GITHUB_ENV"
 
-          node dist/cli.js "$ZEN_URL" --config ./zen/app.json --json
+      - name: Build CLI
+        shell: bash
+        run: pnpm run cli:build
 
-      - name: Build App (Windows)
-        if: runner.os == 'Windows'
+      - name: Build App
         timeout-minutes: 45
-        shell: pwsh
-        env:
-          ZEN_URL: ${{ secrets.ZEN_URL }}
+        shell: bash
         run: |
-          # Empty environment variables are unset on Windows, so test for null too.
-          if ([string]::IsNullOrEmpty($env:ZEN_URL)) {
-            Write-Error "Repository secret ZEN_URL is not set. Run: gh secret set ZEN_URL"
-            exit 1
-          }
+          node dist/cli.js "$ZEN_URL" --config "$CONFIG" --json
+          # The Windows MSI build rewrites the lockfile; keep the checkout clean.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            git checkout -- src-tauri/Cargo.lock
+          fi
 
-          node dist/cli.js "$env:ZEN_URL" --config ./zen/app.json --json
-
-          # The MSI build rewrites the lock file; keep the checkout clean.
-          git checkout -- src-tauri/Cargo.lock
-
-      # The CLI writes the installer into the working directory as
-      # <name>.<format>; match by extension so a name change cannot break this.
       - name: Upload DMG (macOS)
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v6
         with:
-          name: Zen-macOS
+          name: Zen-${{ matrix.app }}-macOS
           path: "*.dmg"
           retention-days: 3
 
@@ -97,6 +156,45 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v6
         with:
-          name: Zen-Windows
+          name: Zen-${{ matrix.app }}-Windows
           path: "*.msi"
           retention-days: 3
+
+  publish:
+    name: Publish Zen Release
+    needs: [plan, build]
+    if: inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Collect installers
+        uses: actions/download-artifact@v7
+        with:
+          pattern: Zen-*
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Both manifests share the same appVersion; the UGREEN one is the tag source.
+          TAG="zen-v$(jq -r .appVersion zen/ugreen/app.json)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Bump appVersion in zen/*/app.json first."
+            exit 1
+          fi
+          ls -l dist-artifacts
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Zen $TAG" \
+            --notes "Zen desktop installers for the LAN control panels, built from ${GITHUB_SHA}." \
+            dist-artifacts/*.dmg dist-artifacts/*.msi
