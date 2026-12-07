@@ -3,9 +3,9 @@ import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
 import path from 'path';
+import os from 'os';
 import fsExtra from 'fs-extra';
 import prompts from 'prompts';
-import os from 'os';
 import { execa, execaSync } from 'execa';
 import crypto from 'crypto';
 import ora from 'ora';
@@ -19,7 +19,7 @@ import { dir } from 'tmp-promise';
 import { fileTypeFromBuffer } from 'file-type';
 
 var name = "pake-cli";
-var version = "3.20.0";
+var version = "3.22.0";
 var description = "Turn any website into a lightweight desktop app with one command. 一键把网站打包成轻量桌面应用。";
 var homepage = "https://pake.run";
 var engines = {
@@ -77,7 +77,6 @@ var type = "module";
 var exports$1 = "./dist/cli.js";
 var license = "GPL-3.0-or-later";
 var dependencies = {
-	"@tauri-apps/api": "~2.12.5",
 	"@tauri-apps/cli": "^2.12.6",
 	chalk: "^6.0.1",
 	commander: "^15.1.0",
@@ -113,6 +112,7 @@ var devDependencies = {
 };
 var pnpm = {
 	overrides: {
+		"cross-spawn": "^7.1.0",
 		sharp: "^0.35.5",
 		"@img/sharp-libvips-darwin-arm64": "1.3.4",
 		tmp: "0.2.7"
@@ -813,16 +813,19 @@ function getVsWherePath() {
  * the same registry vswhere reads), so checking PATH directly would warn on
  * most MSVC machines.
  */
-function hasWindowsMsvcBuildTools() {
+function hasWindowsMsvcBuildTools(arch = process.arch) {
     const vswhere = getVsWherePath();
     if (!fsExtra.pathExistsSync(vswhere))
         return false;
+    const component = arch === 'arm64'
+        ? 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+        : 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64';
     try {
         const { stdout } = execaSync(vswhere, [
             '-products',
             '*',
             '-requires',
-            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            component,
             '-property',
             'installationPath',
         ]);
@@ -954,6 +957,11 @@ function getDomain(inputUrl) {
 }
 // Appends 'https://' protocol to the URL if not present.
 function appendProtocol(inputUrl) {
+    // URL accepts a bare host:port as an opaque scheme. Recognize dotted
+    // hosts and localhost without reinterpreting other schemes like tel:.
+    if (/^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+\.?):\d+(?:[/?#]|$)/i.test(inputUrl)) {
+        return `https://${inputUrl}`;
+    }
     try {
         new URL(inputUrl);
         return inputUrl;
@@ -1041,6 +1049,24 @@ function validateDownloadDirInput(value) {
         throw new PakeError('Invalid download directory.', {
             code: 'INVALID_INPUT',
             hint: 'Use an absolute path or a quoted ~/path; relative paths are not supported.',
+        });
+    }
+    return value;
+}
+// The injected link policy compiles this with `new RegExp` and, when that
+// throws, only logs it and falls back to same-root-domain matching, so a typo
+// would ship an app that silently ignores the option.
+function validateInternalUrlRegexInput(value) {
+    if (value === '')
+        return value;
+    try {
+        new RegExp(value);
+    }
+    catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new PakeError(`Invalid internal URL regex: ${detail}`, {
+            code: 'INVALID_INPUT',
+            hint: 'Pass a JavaScript regular expression to --internal-url-regex, or list domains with --safe-domain.',
         });
     }
     return value;
@@ -1304,6 +1330,7 @@ async function applyDarwinIconComposerPackage(options) {
 function buildWindowConfigOverrides(options, platform = asSupportedPlatform(process.platform)) {
     const platformHideOnClose = options.hideOnClose ?? platform === 'darwin';
     const platformHideTitleBar = platform === 'darwin' ? options.hideTitleBar : false;
+    const platformNavigationButtons = platform === 'darwin' ? Boolean(options.navigationButtons) : false;
     const platformHideWindowDecorations = platform !== 'darwin' ? options.hideWindowDecorations : false;
     return {
         width: options.width,
@@ -1312,6 +1339,7 @@ function buildWindowConfigOverrides(options, platform = asSupportedPlatform(proc
         maximize: options.maximize,
         resizable: options.resizable ?? true,
         hide_title_bar: platformHideTitleBar,
+        navigation_buttons: platformNavigationButtons,
         hide_window_decorations: platformHideWindowDecorations,
         activation_shortcut: options.activationShortcut,
         always_on_top: options.alwaysOnTop,
@@ -1705,10 +1733,13 @@ async function writeAllConfigs(tauriConf, platform) {
 }
 async function mergeConfig(url, options, tauriConf) {
     await copyTemplateConfigs();
-    const { appVersion, userAgent, showSystemTray, useLocalFile, identifier, name = 'pake-app', installerLanguage, wasm, camera, microphone, } = options;
+    const { appVersion, userAgent, showSystemTray, useLocalFile, identifier, name = 'pake-app', installerLanguage, camera, microphone, } = options;
     const platform = asSupportedPlatform(process.platform);
     if (options.hideTitleBar && platform !== 'darwin') {
         logger.warn('✼ --hide-title-bar is only supported on macOS and will be ignored on this platform.');
+    }
+    if (options.navigationButtons && platform !== 'darwin') {
+        logger.warn('✼ --navigation-buttons is only supported on macOS and will be ignored on this platform.');
     }
     if (options.hideWindowDecorations && platform === 'darwin') {
         logger.warn('✼ --hide-window-decorations is only supported on Windows and Linux and will be ignored on this platform.');
@@ -1779,9 +1810,6 @@ let tauriConfig = {
     bundle: platformConfig.bundle,
     app: {
         ...CommonConf.app,
-        trayIcon: {
-            ...(platformConfig?.app?.trayIcon ?? {}),
-        },
     },
     build: CommonConf.build,
     pake: pakeConf,
@@ -2029,7 +2057,7 @@ class BaseBuilder {
             const stat = await fsExtra.stat(artifactPath);
             let sizeBytes = stat.size;
             if (stat.isDirectory()) {
-                sizeBytes = await BaseBuilder.getPathSize(artifactPath);
+                sizeBytes = await this.getPathSize(artifactPath);
             }
             this.artifacts.push({
                 path: path.resolve(artifactPath),
@@ -2046,14 +2074,14 @@ class BaseBuilder {
             });
         }
     }
-    static async getPathSize(directory) {
+    async getPathSize(directory) {
         let size = 0;
         for (const entry of await fsExtra.readdir(directory, {
             withFileTypes: true,
         })) {
             const entryPath = path.join(directory, entry.name);
             if (entry.isDirectory()) {
-                size += await BaseBuilder.getPathSize(entryPath);
+                size += await this.getPathSize(entryPath);
             }
             else if (entry.isFile()) {
                 size += (await fsExtra.stat(entryPath)).size;
@@ -2071,6 +2099,7 @@ class BaseBuilder {
         }
         ensureRustEnv();
         if (IS_WIN &&
+            this.options.targets !== 'arm64' &&
             this.options.windowsToolchain !== 'gnu' &&
             !hasWindowsMsvcBuildTools() &&
             hasWindowsGnuToolchain()) {
@@ -2342,12 +2371,11 @@ class BaseBuilder {
     }
     getMacOSMajorVersion() {
         try {
-            const os = require('os');
             const release = os.release();
             const majorVersion = parseInt(release.split('.')[0], 10);
-            return majorVersion;
+            return Number.isNaN(majorVersion) ? 0 : majorVersion;
         }
-        catch (error) {
+        catch {
             return 0; // Disable proxy feature if version detection fails
         }
     }
@@ -2560,7 +2588,8 @@ class WinBuilder extends BaseBuilder {
     getFileName() {
         const { name } = this.options;
         const language = this.options.installerLanguage;
-        const targetArch = this.getArchDisplayName(this.buildArch);
+        // WiX names the MSI after the arch itself (x64/arm64), not the macOS-style aarch64.
+        const targetArch = this.buildArch;
         return `${name}_${this.options.appVersion}_${targetArch}_${language}`;
     }
     getBuildCommand(packageManager = 'pnpm') {
@@ -2771,7 +2800,7 @@ class LinuxBuilder extends BaseBuilder {
                 executable: 'tar',
                 args: ['-xf', path.join(controlDir, dataArchive), '-C', dataDir],
             });
-            const installedSize = await this.getDirectorySize(dataDir);
+            const installedSize = await this.getPathSize(dataDir);
             const pkgInfo = `pkgname = ${packageName}
 pkgbase = ${packageName}
 pkgver = ${version}-1
@@ -2831,21 +2860,6 @@ post_remove() {
             }
             await fsExtra.remove(workDir);
         }
-    }
-    async getDirectorySize(directory) {
-        let size = 0;
-        for (const entry of await fsExtra.readdir(directory, {
-            withFileTypes: true,
-        })) {
-            const entryPath = path.join(directory, entry.name);
-            if (entry.isDirectory()) {
-                size += await this.getDirectorySize(entryPath);
-            }
-            else if (entry.isFile()) {
-                size += (await fsExtra.stat(entryPath)).size;
-            }
-        }
-        return size;
     }
     // Override buildAndCopy to ensure currentBuildType is synced if called directly, though the loop above handles it most of the time.
     async buildAndCopy(url, target, logSuccess = true) {
@@ -3622,16 +3636,15 @@ async function handleIcon(options, url) {
  * Generates icon service URLs for a domain
  */
 function generateIconServiceUrls(domain) {
-    const logoDevUrls = API_KEYS.logoDev
+    const logoDevUrls = [...API_KEYS.logoDev]
         .sort(() => Math.random() - 0.5)
         .map((token) => `https://img.logo.dev/${domain}?token=${token}&format=png&size=256`);
-    const brandfetchUrls = API_KEYS.brandfetch
+    const brandfetchUrls = [...API_KEYS.brandfetch]
         .sort(() => Math.random() - 0.5)
         .map((key) => `https://cdn.brandfetch.io/${domain}/w/400/h/400?c=${key}`);
     return [
         ...logoDevUrls,
         ...brandfetchUrls,
-        `https://logo.clearbit.com/${domain}?size=256`,
         `https://www.google.com/s2/favicons?domain=${domain}&sz=256`,
         `https://favicon.is/${domain}`,
         `https://${domain}/favicon.ico`,
@@ -3901,6 +3914,7 @@ const DEFAULT_PAKE_OPTIONS = {
     maximize: false,
     resizable: true,
     hideTitleBar: false,
+    navigationButtons: false,
     hideWindowDecorations: false,
     alwaysOnTop: false,
     appVersion: '1.0.0',
@@ -3979,6 +3993,7 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
         .option('--use-local-file', 'Use local file packaging', DEFAULT_PAKE_OPTIONS.useLocalFile)
         .option('--fullscreen', 'Start in full screen', DEFAULT_PAKE_OPTIONS.fullscreen)
         .option('--hide-title-bar', 'For Mac, hide title bar', DEFAULT_PAKE_OPTIONS.hideTitleBar)
+        .option('--navigation-buttons', 'For Mac, show Back and Forward buttons in the title bar', DEFAULT_PAKE_OPTIONS.navigationButtons)
         .option('--hide-window-decorations', 'Hide native window decorations on Windows and Linux', DEFAULT_PAKE_OPTIONS.hideWindowDecorations)
         .option('--multi-arch', 'For Mac, both Intel and M1', DEFAULT_PAKE_OPTIONS.multiArch)
         .option('--inject <files>', 'Inject local CSS/JS files into the page', (val, previous) => {
@@ -4353,6 +4368,7 @@ program.action(async (urlArg, options) => {
             }
         }
         validateDownloadDirInput(options.downloadDir);
+        validateInternalUrlRegexInput(options.internalUrlRegex);
         options.inject = validateInjectInput(options.inject);
         if (!url) {
             if (jsonMode) {

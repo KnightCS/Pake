@@ -4,12 +4,22 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 function createElement(tagName = "div") {
+  const listeners = {};
   return {
     tagName: tagName.toUpperCase(),
     style: {},
     children: [],
     isContentEditable: false,
-    addEventListener: () => {},
+    _listeners: listeners,
+    addEventListener(type, handler) {
+      listeners[type] = listeners[type] || [];
+      listeners[type].push(handler);
+    },
+    dispatchEvent(event) {
+      for (const handler of listeners[event.type] || []) {
+        handler(event);
+      }
+    },
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -186,7 +196,7 @@ function getWindowShortcutHandler(context) {
 }
 
 function getWebShortcutHandler(context) {
-  return context.eventListeners.keyup.find(
+  return context.eventListeners.keydown.find(
     ({ handler }) => handler.name === "handleWebShortcut",
   ).handler;
 }
@@ -427,6 +437,92 @@ describe("event fullscreen shortcuts", () => {
     expect(event.preventDefault).toHaveBeenCalled();
   });
 
+  it("registers handleWebShortcut on keydown in the bubble phase", () => {
+    const context = loadEventHelpers();
+    const entry = context.eventListeners.keydown.find(
+      ({ handler }) => handler.name === "handleWebShortcut",
+    );
+    expect(entry).toBeDefined();
+    expect(entry.options).toBeUndefined();
+    expect(
+      context.eventListeners.keyup?.find(
+        ({ handler }) => handler.name === "handleWebShortcut",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("skips web shortcuts when defaultPrevented or extra modifiers are set", () => {
+    const winContext = loadEventHelpers();
+    const winHandler = getWebShortcutHandler(winContext);
+    winHandler(createKeyEvent("r", { ctrlKey: true, defaultPrevented: true }));
+    winHandler(createKeyEvent("r", { ctrlKey: true, shiftKey: true }));
+    winHandler(createKeyEvent("r", { ctrlKey: true, altKey: true }));
+    winHandler(createKeyEvent("r", { ctrlKey: true, metaKey: true }));
+    expect(winContext.navigateCalls).toEqual([]);
+
+    const macContext = loadEventHelpers({
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      platform: "MacIntel",
+    });
+    const macHandler = getWebShortcutHandler(macContext);
+    const shiftUp = createKeyEvent("ArrowUp", {
+      metaKey: true,
+      shiftKey: true,
+    });
+    const altDown = createKeyEvent("ArrowDown", {
+      metaKey: true,
+      altKey: true,
+    });
+    const preventedUp = createKeyEvent("ArrowUp", {
+      metaKey: true,
+      defaultPrevented: true,
+    });
+    macHandler(shiftUp);
+    macHandler(altDown);
+    macHandler(preventedUp);
+    expect(shiftUp.preventDefault).not.toHaveBeenCalled();
+    expect(altDown.preventDefault).not.toHaveBeenCalled();
+    expect(preventedUp.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("skips ArrowUp, ArrowDown, [, and ] in editable fields", () => {
+    for (const makeField of [
+      () => createElement("input"),
+      () => createElement("textarea"),
+      () => ({ ...createElement("div"), isContentEditable: true }),
+    ]) {
+      const winContext = loadEventHelpers();
+      winContext.document.activeElement = makeField();
+      const winHandler = getWebShortcutHandler(winContext);
+      for (const key of ["ArrowUp", "ArrowDown", "[", "]"]) {
+        const event = createKeyEvent(key, { ctrlKey: true });
+        winHandler(event);
+        expect(event.preventDefault).not.toHaveBeenCalled();
+      }
+      expect(winContext.navigateCalls).toEqual([]);
+
+      // Reload still works from an editable field on Windows/Linux.
+      const reloadEvent = createKeyEvent("r", { ctrlKey: true });
+      winHandler(reloadEvent);
+      expect(reloadEvent.preventDefault).toHaveBeenCalled();
+      expect(winContext.navigateCalls).toEqual(["reload"]);
+
+      const macContext = loadEventHelpers({
+        userAgent:
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+        platform: "MacIntel",
+      });
+      macContext.document.activeElement = makeField();
+      const macHandler = getWebShortcutHandler(macContext);
+      for (const key of ["ArrowUp", "ArrowDown"]) {
+        const event = createKeyEvent(key, { metaKey: true });
+        macHandler(event);
+        expect(event.preventDefault).not.toHaveBeenCalled();
+      }
+    }
+  });
+
   it("toggles native fullscreen on F11 for Windows", async () => {
     const context = loadEventHelpers();
     const handler = getFullscreenShortcutHandler(context);
@@ -560,5 +656,31 @@ describe("event fullscreen shortcuts", () => {
     expect(
       macWithTitleBarFlag.document.getElementById("pake-top-dom"),
     ).not.toBeNull();
+  });
+
+  it("uses native titlebar double-click on macOS and fullscreen toggle elsewhere", async () => {
+    const macContext = loadEventHelpers({
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      platform: "MacIntel",
+      hideTitleBar: true,
+    });
+    const macTopDom = macContext.document.getElementById("pake-top-dom");
+    macTopDom.dispatchEvent({ type: "dblclick" });
+    await Promise.resolve();
+    expect(macContext.invokeCalls).toContain("titlebar_double_click");
+    expect(macContext.fullscreenCalls).toEqual([]);
+
+    const winContext = loadEventHelpers({
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      platform: "Win32",
+      hideWindowDecorations: true,
+    });
+    const winTopDom = winContext.document.getElementById("pake-top-dom");
+    winTopDom.dispatchEvent({ type: "dblclick" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(winContext.invokeCalls).not.toContain("titlebar_double_click");
+    expect(winContext.fullscreenCalls).toEqual([true]);
   });
 });

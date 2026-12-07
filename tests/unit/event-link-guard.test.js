@@ -283,7 +283,7 @@ describe("event link guard", () => {
       result.location.href = "https://cdn.example.net/attachment";
       expect(context.window.location.href).toBe("https://example.com/app");
       expect(
-        context.invokeCalls.filter(([cmd]) => cmd === "plugin:shell|open"),
+        context.invokeCalls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
       ).toEqual([]);
     },
   );
@@ -501,8 +501,8 @@ describe("event link guard", () => {
     ).toBeNull();
     expect(nativeOpen).not.toHaveBeenCalled();
     expect(context.invokeCalls).toContainEqual([
-      "plugin:shell|open",
-      { path: "https://outside.example/share" },
+      "plugin:opener|open_url",
+      { url: "https://outside.example/share" },
     ]);
     expect(context.window.location.href).toBe("https://example.com/app");
   });
@@ -516,8 +516,8 @@ describe("event link guard", () => {
       context.window.open(url, "reportWindow");
       if (url.startsWith("https://outside.example/")) {
         expect(context.invokeCalls).toContainEqual([
-          "plugin:shell|open",
-          { path: url },
+          "plugin:opener|open_url",
+          { url },
         ]);
       } else {
         expect(context.window.location.href).toBe(url);
@@ -561,7 +561,7 @@ describe("event link guard", () => {
       expect(nativeOpen).not.toHaveBeenCalled();
       expect(
         context.invokeCalls.filter(
-          ([command]) => command === "plugin:shell|open",
+          ([command]) => command === "plugin:opener|open_url",
         ),
       ).toEqual([]);
     },
@@ -592,11 +592,11 @@ describe("event link guard", () => {
     runDomReady(context);
     expect(
       context.invokeCalls.filter(
-        ([command]) => command === "plugin:shell|open",
+        ([command]) => command === "plugin:opener|open_url",
       ),
     ).toEqual([
-      ["plugin:shell|open", { path: "https://outside.example/first" }],
-      ["plugin:shell|open", { path: "https://outside.example/second" }],
+      ["plugin:opener|open_url", { url: "https://outside.example/first" }],
+      ["plugin:opener|open_url", { url: "https://outside.example/second" }],
     ]);
     expect(context.eventListeners.DOMContentLoaded).toHaveLength(1);
   });
@@ -618,7 +618,7 @@ describe("event link guard", () => {
     runDomReady(context);
     expect(
       context.invokeCalls.filter(
-        ([command]) => command === "plugin:shell|open",
+        ([command]) => command === "plugin:opener|open_url",
       ),
     ).toEqual([]);
   });
@@ -633,8 +633,8 @@ describe("event link guard", () => {
       listener({ source, data: { type: "pake:frame-external-link", url } });
     send(frame, "https://outside.example/article");
     expect(context.invokeCalls).toContainEqual([
-      "plugin:shell|open",
-      { path: "https://outside.example/article" },
+      "plugin:opener|open_url",
+      { url: "https://outside.example/article" },
     ]);
     const count = context.invokeCalls.length;
     send({ frames: [] }, "https://outside.example/unrelated");
@@ -759,13 +759,20 @@ describe("event link guard", () => {
     ).toBe(true);
   });
 
-  it("keeps intentional download-path interception for extensionless /download/ links", () => {
+  it("does not treat extensionless /download/ pages as downloads", () => {
     const { isDownloadableFile } = loadEventHelpers();
 
+    expect(isDownloadableFile("https://example.com/download/mac")).toBe(false);
     expect(isDownloadableFile("https://example.com/download/export")).toBe(
+      false,
+    );
+    // Explicit download hints and file extensions still trigger downloads.
+    expect(
+      isDownloadableFile("https://example.com/download/export?download=1"),
+    ).toBe(true);
+    expect(isDownloadableFile("https://example.com/download/app.dmg")).toBe(
       true,
     );
-    // Real files under /files/ still match by extension, not the path root.
     expect(isDownloadableFile("https://example.com/files/report.pdf")).toBe(
       true,
     );
@@ -801,7 +808,7 @@ describe("event link guard", () => {
 
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(context.invokeCalls).toEqual([
-      ["plugin:shell|open", { path: "https://example.com/app/settings" }],
+      ["plugin:opener|open_url", { url: "https://example.com/app/settings" }],
     ]);
   });
 
@@ -826,7 +833,7 @@ describe("event link guard", () => {
         getClickGuard(context)(event);
         expect(event.preventDefault).toHaveBeenCalledOnce();
         expect(context.invokeCalls).toEqual([
-          ["plugin:shell|open", { path: href }],
+          ["plugin:opener|open_url", { url: href }],
         ]);
       }
     },
@@ -860,7 +867,7 @@ describe("event link guard", () => {
     middle(event);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(context.invokeCalls).toEqual([
-      ["plugin:shell|open", { path: "https://example.com/app/next" }],
+      ["plugin:opener|open_url", { url: "https://example.com/app/next" }],
     ]);
 
     const right = makeClickEvent(
@@ -880,7 +887,7 @@ describe("event link guard", () => {
     event.metaKey = true;
     getClickGuard(context)(event);
     expect(context.invokeCalls).not.toContainEqual([
-      "plugin:shell|open",
+      "plugin:opener|open_url",
       expect.anything(),
     ]);
   });
@@ -1177,7 +1184,7 @@ describe("event link guard", () => {
       expect(nativeOpen).not.toHaveBeenCalled();
       expect(event.preventDefault).not.toHaveBeenCalled();
       expect(
-        context.invokeCalls.filter(([cmd]) => cmd === "plugin:shell|open"),
+        context.invokeCalls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
       ).toEqual([]);
       vi.runAllTimers();
       expect(anchor.target).toBe("_blank");
@@ -1196,7 +1203,7 @@ describe("event link guard", () => {
     expect(anchor.target).toBe("_self");
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(
-      context.invokeCalls.filter(([cmd]) => cmd === "plugin:shell|open"),
+      context.invokeCalls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
     ).toEqual([]);
   });
 
@@ -1213,7 +1220,7 @@ describe("event link guard", () => {
     return { context, nativeOpen, lastInBubble };
   };
   const shellOpens = (context) =>
-    context.invokeCalls.filter(([cmd]) => cmd === "plugin:shell|open");
+    context.invokeCalls.filter(([cmd]) => cmd === "plugin:opener|open_url");
 
   for (const newWindow of [false, true]) {
     it(`takes the new-tab target off a link with no address for the click (new_window ${newWindow})`, () => {
@@ -1325,8 +1332,8 @@ describe("event link guard", () => {
     expect(event.preventDefault).toHaveBeenCalled();
     expect(event.stopImmediatePropagation).toHaveBeenCalled();
     expect(context.invokeCalls).toContainEqual([
-      "plugin:shell|open",
-      { path: "https://other.example.org/page" },
+      "plugin:opener|open_url",
+      { url: "https://other.example.org/page" },
     ]);
   });
 
@@ -1355,7 +1362,7 @@ describe("event link guard", () => {
     ]);
     expect(
       context.invokeCalls.filter(
-        ([command]) => command === "plugin:shell|open",
+        ([command]) => command === "plugin:opener|open_url",
       ),
     ).toEqual([]);
   });
@@ -1397,6 +1404,30 @@ describe("event link guard", () => {
       ],
       ["increment_dock_badge", undefined],
     ]);
+  });
+});
+
+describe("packagedHomeUrl for local apps", () => {
+  it.each([
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 15_5)", "tauri://localhost/"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "http://tauri.localhost/"],
+  ])("escapes #, ? and %% in the entry file name on %s", (userAgent, base) => {
+    const context = loadEventHelpers({ userAgent });
+    context.window.pakeConfig = {
+      url: "chart #1?100%.html",
+      url_type: "local",
+    };
+    const home = context.packagedHomeUrl();
+    expect(home).toBe(`${base}chart #1%3F100%25.html`.replace("#", "%23"));
+    const parsed = new URL(home.replace("tauri://", "http://"));
+    expect(parsed.hash).toBe("");
+    expect(parsed.search).toBe("");
+  });
+
+  it("returns a web app's url unchanged", () => {
+    const context = loadEventHelpers();
+    context.window.pakeConfig = { url: "https://example.com/a?b#c" };
+    expect(context.packagedHomeUrl()).toBe("https://example.com/a?b#c");
   });
 });
 
@@ -1517,9 +1548,11 @@ describe("links in a web mail app", () => {
       );
       expect(
         fresh.invokeCalls.filter(
-          ([command]) => command === "plugin:shell|open",
+          ([command]) => command === "plugin:opener|open_url",
         ),
-      ).toEqual([["plugin:shell|open", { path: "https://github.com/login" }]]);
+      ).toEqual([
+        ["plugin:opener|open_url", { url: "https://github.com/login" }],
+      ]);
     }
   });
 
@@ -1530,8 +1563,112 @@ describe("links in a web mail app", () => {
     expect(context.window.location.href).toBe(url);
     expect(
       context.invokeCalls.filter(
-        ([command]) => command === "plugin:shell|open",
+        ([command]) => command === "plugin:opener|open_url",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("extensionless download filenames and native context menu", () => {
+  it("keeps extensionless link stems instead of naming them image-*.png", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    expect(
+      context.getFilenameFromUrl("https://example.com/export?download=1"),
+    ).toBe("export");
+    expect(
+      context.getFilenameFromUrl("https://example.com/download/98765"),
+    ).toBe("98765");
+    const rootFallback = context.getFilenameFromUrl(
+      "https://example.com/?download=1",
+    );
+    expect(rootFallback).toMatch(/^download-/);
+    expect(rootFallback).not.toMatch(/\.png$/);
+  });
+
+  it("maps a non-image data URI subtype to its extension", () => {
+    const context = loadEventHelpers();
+    expect(context.getFilenameFromUrl("data:text/csv;base64,YSwx")).toMatch(
+      /^download-.*\.csv$/,
+    );
+  });
+
+  it("leaves the native browser contextmenu untouched on links and media", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    runDomReady(context);
+    expect(context.eventListeners.contextmenu ?? []).toHaveLength(0);
+    expect(context.document.getElementById("pake-context-menu")).toBeNull();
+  });
+
+  it("skips top-window UI and zoom setup inside subframes while keeping postMessage link forwarding", () => {
+    const posted = [];
+    const context = loadEventHelpers({
+      withTauri: true,
+      initialZoom: "120%",
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_5)",
+      topWindow: {
+        postMessage: (msg, target) => posted.push([msg, target]),
+      },
+    });
+    context.window.pakeConfig = {
+      url: "https://example.com/app",
+      hide_title_bar: true,
+    };
+    runDomReady(context);
+
+    expect(context.document.getElementById("pake-top-dom")).toBeNull();
+    expect(
+      context.invokeCalls.filter(([command]) => command === "set_zoom"),
+    ).toEqual([]);
+
+    const anchor = makeAnchor("https://outside.example/docs", "_blank");
+    getClickGuard(context)(makeClickEvent(anchor));
+    expect(posted).toEqual([
+      [
+        {
+          type: "pake:frame-external-link",
+          url: "https://outside.example/docs",
+        },
+        "*",
+      ],
+    ]);
+  });
+
+  it("logs download errors without raising a duplicate Web Notification", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    const errorSpy = vi
+      .spyOn(context.console, "error")
+      .mockImplementation(() => {});
+    context.showDownloadError("report.pdf");
+    expect(errorSpy).toHaveBeenCalledWith("Download failed: report.pdf");
+    expect(
+      context.invokeCalls.filter(([cmd]) => cmd === "send_notification"),
+    ).toEqual([]);
+    expect(
+      context.invokeCalls.filter(([cmd]) => cmd === "increment_dock_badge"),
+    ).toEqual([]);
+  });
+
+  it("handles localStorage errors in zoom helpers and malformed anchor hrefs safely", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    context.window.localStorage = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(() => context.zoomIn()).not.toThrow();
+    expect(() => context.setZoom("120%")).not.toThrow();
+    expect(context.invokeCalls.filter(([cmd]) => cmd === "set_zoom")).toEqual([
+      ["set_zoom", { percent: 110 }],
+      ["set_zoom", { percent: 120 }],
+    ]);
+
+    runDomReady(context);
+    const badAnchor = makeAnchor("http://[::1", "_self");
+    expect(() =>
+      getClickGuard(context)(makeClickEvent(badAnchor)),
+    ).not.toThrow();
   });
 });

@@ -83,19 +83,20 @@ pake ./dist --name MyTool
 
 常用选项先看下表，`pake --help` 能列出全部选项，后面逐个给出完整说明。
 
-| 选项                        | 描述                                 | 示例                                           |
-| --------------------------- | ------------------------------------ | ---------------------------------------------- |
-| `--name`                    | 应用程序名称                         | `--name "Weekly"`                              |
-| `--icon`                    | 自定义图标（可选，自动获取网站图标） | `--icon https://cdn.tw93.fun/pake/weekly.icns` |
-| `--width`                   | 窗口宽度（默认：1200px）             | `--width 1400`                                 |
-| `--height`                  | 窗口高度（默认：780px）              | `--height 900`                                 |
-| `--hide-title-bar`          | 隐藏标题栏（仅 macOS）               | `--hide-title-bar`                             |
-| `--hide-window-decorations` | 隐藏原生窗口装饰（仅 Windows/Linux） | `--hide-window-decorations`                    |
-| `--debug`                   | 启用开发者工具                       | `--debug`                                      |
-| `--config`                  | 从 JSON 配置文件读取选项             | `--config app.json`                            |
-| `--json`                    | stdout 输出机器可读结果（自动化用）  | `--json`                                       |
-| `--help`                    | 显示全部 CLI 选项                    | `--help`                                       |
-| `--version`                 | 显示 CLI 版本                        | `--version`                                    |
+| 选项                        | 描述                                  | 示例                                           |
+| --------------------------- | ------------------------------------- | ---------------------------------------------- |
+| `--name`                    | 应用程序名称                          | `--name "Weekly"`                              |
+| `--icon`                    | 自定义图标（可选，自动获取网站图标）  | `--icon https://cdn.tw93.fun/pake/weekly.icns` |
+| `--width`                   | 窗口宽度（默认：1200px）              | `--width 1400`                                 |
+| `--height`                  | 窗口高度（默认：780px）               | `--height 900`                                 |
+| `--hide-title-bar`          | 隐藏标题栏（仅 macOS）                | `--hide-title-bar`                             |
+| `--navigation-buttons`      | 在标题栏显示前进/后退按钮（仅 macOS） | `--navigation-buttons`                         |
+| `--hide-window-decorations` | 隐藏原生窗口装饰（仅 Windows/Linux）  | `--hide-window-decorations`                    |
+| `--debug`                   | 启用开发者工具                        | `--debug`                                      |
+| `--config`                  | 从 JSON 配置文件读取选项              | `--config app.json`                            |
+| `--json`                    | stdout 输出机器可读结果（自动化用）   | `--json`                                       |
+| `--help`                    | 显示全部 CLI 选项                     | `--help`                                       |
+| `--version`                 | 显示 CLI 版本                         | `--version`                                    |
 
 #### [name]
 
@@ -566,7 +567,7 @@ pake https://chat.example.com --name ChatApp --multi-instance
 
 启用后，如果应用已在运行，再次启动会新开一个窗口，而不是仅聚焦已有窗口。
 
-在 macOS 上，通过 Cmd+N 打开的附加窗口会自动加入应用的原生标签页组，`window.open` 弹窗不进这个标签页组。在 macOS 和 Linux 上，除 Sign in with Apple 之外的登录弹窗会在当前窗口打开。
+在 macOS 上，通过 Cmd+N 打开的附加窗口会自动加入应用的原生标签页组，`window.open` 弹窗不进这个标签页组。在 macOS 和 Windows 上，自带尺寸的登录弹窗，比如 TikTok、Notion 和 X 上的 Google 登录按钮或 Sign in with Apple，会单独开一个窗口，登录完自己关掉，以链接方式打开的登录或者没带尺寸的 `window.open`，在 macOS 和 Linux 上还是在当前窗口里进行，Linux 上所有登录弹窗都这样。
 
 此选项可优化弹窗授权体验，但无法绕过提供方自身的策略限制（部分提供方如 Google 仍可能拒绝在嵌入式 WebView 中登录）。
 
