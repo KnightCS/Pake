@@ -1,12 +1,13 @@
 name: Build Zen App
 
 # Fork-only build of the two private "Zen" LAN control panels. Each app is
-# described by a declarative manifest under zen/, and the address of each panel
-# comes from a repository secret, so nothing private ever enters this public
-# repository: the manifests carry no "url" field at all.
+# described by a declarative manifest under zen/, which carries its own "url":
+# both panels are LAN-only (RFC 1918, not routable from the internet), so the
+# address is not a secret — the installers are shared on the LAN, and an
+# address in here only tells a reader which private network it points at.
 #
-#   zen/ugreen/app.json  ->  secret ZEN_UGREEN_URL  (UGREEN NAS)
-#   zen/unraid/app.json  ->  secret ZEN_UNRAID_URL  (Unraid box)
+#   zen/ugreen/app.json  ->  UGREEN NAS panel
+#   zen/unraid/app.json  ->  Unraid panel
 #
 # Installers are uploaded as per-app, per-platform artifacts. Passing
 # `release: true` additionally attaches all four installers to a GitHub Release
@@ -94,12 +95,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     env:
-      # Both secrets reach the job through env:, never spliced into a run: script.
-      # Only the one this entry needs is then masked and exported to the build.
       APP: ${{ matrix.app }}
       CONFIG: ${{ matrix.config }}
-      ZEN_UGREEN_URL: ${{ secrets.ZEN_UGREEN_URL }}
-      ZEN_UNRAID_URL: ${{ secrets.ZEN_UNRAID_URL }}
 
     steps:
       - name: Checkout repository
@@ -112,24 +109,6 @@ jobs:
         with:
           mode: build
 
-      - name: Resolve app URL from the matching secret
-        shell: bash
-        run: |
-          case "$APP" in
-            ugreen) URL="$ZEN_UGREEN_URL" ;;
-            unraid) URL="$ZEN_UNRAID_URL" ;;
-            *)
-              echo "::error::Unknown app '$APP' in the build matrix."
-              exit 1
-              ;;
-          esac
-          if [ -z "$URL" ]; then
-            echo "::error::Repository secret ZEN_${APP^^}_URL is not set. Set it in Settings -> Secrets -> Actions."
-            exit 1
-          fi
-          echo "::add-mask::$URL"
-          echo "ZEN_URL=$URL" >> "$GITHUB_ENV"
-
       - name: Build CLI
         shell: bash
         run: pnpm run cli:build
@@ -138,7 +117,7 @@ jobs:
         timeout-minutes: 45
         shell: bash
         run: |
-          node dist/cli.js "$ZEN_URL" --config "$CONFIG" --json
+          node dist/cli.js --config "$CONFIG" --json
           # The Windows MSI build rewrites the lockfile; keep the checkout clean.
           if [ "$RUNNER_OS" = "Windows" ]; then
             git checkout -- src-tauri/Cargo.lock

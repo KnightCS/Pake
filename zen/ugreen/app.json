@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/tw93/Pake/main/schema/pake.schema.json",
+  "url": "https://192.168.10.3:43001/",
   "name": "Zen UGREEN",
   "title": "Zen UGREEN",
   "identifier": "com.knight.zen",

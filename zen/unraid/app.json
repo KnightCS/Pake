@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/tw93/Pake/main/schema/pake.schema.json",
+  "url": "https://192.168.10.2:3001/",
   "name": "Zen Unraid",
   "title": "Zen Unraid",
   "identifier": "com.knight.zen-unraid",
